@@ -90,12 +90,12 @@ class ZedChampionUnitTest {
                 DeckCardEntry("card_linh_canh_greenglade", 2),
                 DeckCardEntry("card_dau_an_tu_than", 2),
                 DeckCardEntry("card_ren_hac_dao", 2),
-                DeckCardEntry("card_qua_khu_den_toi", 2),
                 DeckCardEntry("card_binh_minh_va_hoang_hon", 2)
             ),
             champ.baseDeck
         )
-        assertEquals(20, champ.baseDeck.sumOf { it.copies })
+        assertEquals(18, champ.baseDeck.sumOf { it.copies })
+        assertFalse(champ.baseDeck.any { it.cardId == "card_qua_khu_den_toi" })
 
         val zed = CardCatalog.getCard("card_zed")
         assertEquals(3, zed.cost)
