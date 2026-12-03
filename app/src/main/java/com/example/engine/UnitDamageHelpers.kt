@@ -205,6 +205,8 @@ internal fun damageUnitWithResult(
     val rawNewHp = target.health - actualDmg
     val finalClampedHp = if (isVladimir4StarAllyProtected && rawNewHp < 1) 1 else rawNewHp
     val effectiveDealt = if (finalClampedHp <= 0) actualDmg else maxOf(0, target.health - finalClampedHp)
+    val vlad4StarPreventedLethal = isVladimir4StarAllyProtected && rawNewHp < 1
+    val survivedRealDamage = effectiveDealt > 0 || vlad4StarPreventedLethal
 
     if (finalClampedHp <= 0) {
         val afterRemoval = removeUnit(state, unitId, isEnemy, logs, activeRng)
@@ -220,13 +222,10 @@ internal fun damageUnitWithResult(
             afterRemoval
         }
         return afterOverflow to actualDmg
-    } else if (effectiveDealt <= 0) {
-        if (isVladimir4StarAllyProtected && rawNewHp < 1) {
-            logs.add("Nỗi Đau Bất Tận (4★): ${target.template.name} không thể giảm xuống dưới 1 Máu!")
-        }
+    } else if (!survivedRealDamage) {
         return CombatEngine.advanceRngStep(state, rng) to 0
     } else {
-        if (isVladimir4StarAllyProtected && rawNewHp < 1) {
+        if (vlad4StarPreventedLethal) {
             logs.add("Nỗi Đau Bất Tận (4★): ${target.template.name} giữ lại tối thiểu 1 Máu!")
         }
         var newPow = target.power
@@ -242,13 +241,13 @@ internal fun damageUnitWithResult(
                 logs.add("Lá Chắn Thép Demacia: ${target.template.name} sống sót và nhận +1|+1!")
             }
         }
-        if (!isEnemy && effectiveDealt > 0 && state.championId == "champ_anivia" && state.starLevel >= 4) {
+        if (!isEnemy && survivedRealDamage && state.championId == "champ_anivia" && state.starLevel >= 4) {
             newPow += 1
             finalHp += 1
             updatedMaxHp += 1
             logs.add("Bền Bỉ (4★): ${target.template.name} sống sót qua sát thương và nhận +1|+1!")
         }
-        if (!isEnemy && effectiveDealt > 0 && state.championId == "champ_tahm_kench" && state.starLevel >= 1) {
+        if (!isEnemy && survivedRealDamage && state.championId == "champ_tahm_kench" && state.starLevel >= 1) {
             val starBuff = if (state.starLevel >= 3) 2 else 1
             newPow += starBuff
             finalHp += starBuff
@@ -259,7 +258,7 @@ internal fun damageUnitWithResult(
         var nextRoundTempPowerBuffs = state.roundTempPowerBuffs
         if (!isEnemy &&
             fromAllyEffect &&
-            effectiveDealt > 0 &&
+            survivedRealDamage &&
             target.template.type != com.example.model.CardType.LANDMARK &&
             state.championId == "champ_vladimir" &&
             state.starLevel >= 1
@@ -274,7 +273,7 @@ internal fun damageUnitWithResult(
         var extraGrantedKws = target.keywords
         var nextSurviveTriggers = target.surviveDamageTriggersThisRound
         if (!isEnemy &&
-            effectiveDealt > 0 &&
+            survivedRealDamage &&
             target.template.type != com.example.model.CardType.LANDMARK &&
             state.championId == "champ_lissandra" &&
             state.starLevel >= 6 &&
@@ -286,7 +285,7 @@ internal fun damageUnitWithResult(
             updatedMaxHp += 3
             logs.add("Quyền Năng Băng Tộc (6★): ${target.template.name} sống sót qua sát thương và nhận vĩnh viễn +3|+3!")
         }
-        if (!isEnemy && effectiveDealt > 0 && target.template.isChampion) {
+        if (!isEnemy && survivedRealDamage && target.template.isChampion) {
             val buckleCount = state.equippedRelics.count { it.id == "R0019" }
             if (buckleCount > 0) {
                 val buff = 2 * buckleCount
@@ -308,17 +307,22 @@ internal fun damageUnitWithResult(
 
         val updated = board.map {
             if (it.instanceId == unitId) {
-                it.copy(
+                val nextUnit = it.copy(
                     health = finalHp,
                     maxHealth = updatedMaxHp,
                     power = newPow,
                     keywords = extraGrantedKws,
                     surviveDamageTriggersThisRound = nextSurviveTriggers,
-                    disguisedAs = if (effectiveDealt > 0) null else it.disguisedAs
+                    disguisedAs = if (survivedRealDamage) null else it.disguisedAs
                 )
+                if (!isEnemy && newPow > it.power) {
+                    RoundEngine.applyPluckyPoroEmpowerment(nextUnit)
+                } else {
+                    nextUnit
+                }
             } else it
         }
-        val nextSurvivedCount = if (!isEnemy && effectiveDealt > 0 && target.template.type != com.example.model.CardType.LANDMARK) {
+        val nextSurvivedCount = if (!isEnemy && survivedRealDamage && target.template.type != com.example.model.CardType.LANDMARK) {
             state.playerAlliesSurvivedDamageCount + 1
         } else {
             state.playerAlliesSurvivedDamageCount
@@ -333,7 +337,7 @@ internal fun damageUnitWithResult(
             )
         }
 
-        if (effectiveDealt > 0 && target.template.id == "card_mortal_prophet" && !target.isSilenced) {
+        if (survivedRealDamage && target.template.id == "card_mortal_prophet" && !target.isSilenced) {
             if (!isEnemy) {
                 s = dealDamageToEnemyNexus(s, 1, logs)
                 logs.add("Tiên Tri Chết Chóc sống sót: Gây 1 sát thương lên Nhà Chính địch!")
@@ -341,7 +345,7 @@ internal fun damageUnitWithResult(
                 s = dealDamageToPlayerNexus(s, 1, logs)
             }
         }
-        if (effectiveDealt > 0 && target.template.id == "card_huyet_do" && !target.isSilenced) {
+        if (survivedRealDamage && target.template.id == "card_huyet_do" && !target.isSilenced) {
             if (!isEnemy) {
                 s = dealDamageToEnemyNexus(s, 1, logs)
                 logs.add("Huyết Đồ sống sót: Gây 1 sát thương lên Nhà Chính địch!")
@@ -350,7 +354,7 @@ internal fun damageUnitWithResult(
                 logs.add("Huyết Đồ của địch sống sót: Gây 1 sát thương lên Nhà Chính của bạn!")
             }
         }
-        if (effectiveDealt > 0 && target.template.id == "card_huyet_giam" && !target.isSilenced) {
+        if (survivedRealDamage && target.template.id == "card_huyet_giam" && !target.isSilenced) {
             val crimsonPool = listOf("card_huyet_hau", "card_huyet_do", "card_huyet_minh", "card_huyet_giam")
             val chosenCard = com.example.model.CardCatalog.getCard(crimsonPool.random(activeRng))
             if (!isEnemy) {

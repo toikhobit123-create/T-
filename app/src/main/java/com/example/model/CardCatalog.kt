@@ -3357,7 +3357,7 @@ object CardCatalog {
                 StarPowerSpec(
                     starLevel = 2,
                     title = "Ám Khí Hắc Ám",
-                    description = "+1 Năng Lượng khởi đầu. Khi bạn Thu Về (Recall) một đồng minh, gây 2 sát thương lên kẻ địch yếu nhất và gắn Tử Ấn lên nó (kẻ địch dính Tử Ấn nhận thêm 1 sát thương từ mọi nguồn).",
+                    description = "+1 Năng Lượng khởi đầu. Khi bạn Thu Về (Recall) một đồng minh, gây 2 sát thương lên kẻ địch yếu nhất và gắn Tử Ấn lên kẻ địch có Sức Mạnh cao nhất (nếu mục tiêu gắn Tử Ấn chết trước khi gắn sẽ chuyển sang kẻ địch khác; kẻ địch dính Tử Ấn nhận thêm 1 sát thương từ mọi nguồn).",
                     fragmentCost = 20,
                     starCrystalCost = 2,
                     rarity = Rarity.RARE
@@ -3395,7 +3395,15 @@ object CardCatalog {
                     rarity = Rarity.LEGENDARY
                 )
             ),
-            constellationNodes = emptyList()
+            constellationNodes = listOf(
+                ConstellationMinorNode(
+                    id = "zed_bonus_star_1",
+                    title = "Ngôi Sao Bổ Trợ: Dư Âm Bóng Tối",
+                    description = "Khi 1 đồng minh Cảm Tử (Phù Du) chết, gây 1 sát thương lên Nhà Chính địch.",
+                    fragmentCost = 40,
+                    gemstoneCost = 0
+                )
+            )
         )
     )
 

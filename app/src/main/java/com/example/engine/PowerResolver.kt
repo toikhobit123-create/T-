@@ -972,67 +972,73 @@ internal object PowerResolver {
         var s = state
         if (deadUnit.template.type == CardType.LANDMARK ||
             !deadUnit.keywords.contains(Keyword.EPHEMERAL) ||
-            s.championId != "champ_zed" ||
-            s.starLevel < 1 ||
-            s.playerHand.isEmpty()
+            s.championId != "champ_zed"
         ) {
             return s
         }
 
-        if (s.starLevel >= 3) {
-            var buffedCount = 0
-            var updatedHand = s.playerHand.map { hc ->
-                if (hc.template.type == CardType.UNIT || hc.template.type == CardType.CHAMPION) {
-                    buffedCount++
-                    hc.copy(bonusPower = hc.bonusPower + 1, bonusHealth = hc.bonusHealth + 1)
-                } else {
-                    hc
-                }
-            }
-            val maxEntry = updatedHand.withIndex()
-                .filter { s.effectivePlayCost(it.value) > 0 }
-                .maxByOrNull { s.effectivePlayCost(it.value) }
-            val discountedName = maxEntry?.let { (idx, card) ->
-                updatedHand = updatedHand.toMutableList().apply {
-                    this[idx] = card.copy(effectiveCost = maxOf(0, card.effectiveCost - 1))
-                }
-                card.template.name
-            }
-            s = s.copy(playerHand = updatedHand)
-            if (buffedCount > 0 || discountedName != null) {
-                val msg = buildString {
-                    append("Bóng Ma Phục Kích (3★): Đồng minh Phù Du ${deadUnit.template.name} hy sinh")
-                    if (buffedCount > 0) append(", ban +1|+1 cho $buffedCount đồng minh trên tay")
-                    if (discountedName != null) append(" và giảm 1 tiêu hao cho $discountedName")
-                    append("!")
-                }
-                logs.add(msg)
-            }
-        } else {
-            val allyIndices = s.playerHand.mapIndexedNotNull { idx, hc ->
-                if (hc.template.type == CardType.UNIT || hc.template.type == CardType.CHAMPION) idx else null
-            }
-            if (allyIndices.isNotEmpty()) {
-                val chosenIdx = allyIndices.random(rng)
-                val updatedHand = s.playerHand.toMutableList()
-                val chosen = updatedHand[chosenIdx]
-                val canDiscount = !chosen.zed1StarDiscountedThisRound && s.effectivePlayCost(chosen) > 0
-                updatedHand[chosenIdx] = chosen.copy(
-                    bonusPower = chosen.bonusPower + 1,
-                    bonusHealth = chosen.bonusHealth + 1,
-                    effectiveCost = if (canDiscount) maxOf(0, chosen.effectiveCost - 1) else chosen.effectiveCost,
-                    zed1StarDiscountedThisRound = chosen.zed1StarDiscountedThisRound || canDiscount
-                )
-                s = s.copy(playerHand = updatedHand)
-                logs.add(
-                    if (canDiscount) {
-                        "Thu Hoạch Bóng Đêm (1★): Ban +1|+1 và giảm 1 tiêu hao cho ${chosen.template.name} trên tay!"
+        if (s.starLevel >= 1 && s.playerHand.isNotEmpty()) {
+            if (s.starLevel >= 3) {
+                var buffedCount = 0
+                var updatedHand = s.playerHand.map { hc ->
+                    if (hc.template.type == CardType.UNIT || hc.template.type == CardType.CHAMPION) {
+                        buffedCount++
+                        hc.copy(bonusPower = hc.bonusPower + 1, bonusHealth = hc.bonusHealth + 1)
                     } else {
-                        "Thu Hoạch Bóng Đêm (1★): Ban +1|+1 cho ${chosen.template.name} trên tay!"
+                        hc
                     }
-                )
+                }
+                val maxEntry = updatedHand.withIndex()
+                    .filter { s.effectivePlayCost(it.value) > 0 }
+                    .maxByOrNull { s.effectivePlayCost(it.value) }
+                val discountedName = maxEntry?.let { (idx, card) ->
+                    updatedHand = updatedHand.toMutableList().apply {
+                        this[idx] = card.copy(effectiveCost = maxOf(0, card.effectiveCost - 1))
+                    }
+                    card.template.name
+                }
+                s = s.copy(playerHand = updatedHand)
+                if (buffedCount > 0 || discountedName != null) {
+                    val msg = buildString {
+                        append("Bóng Ma Phục Kích (3★): Đồng minh Phù Du ${deadUnit.template.name} hy sinh")
+                        if (buffedCount > 0) append(", ban +1|+1 cho $buffedCount đồng minh trên tay")
+                        if (discountedName != null) append(" và giảm 1 tiêu hao cho $discountedName")
+                        append("!")
+                    }
+                    logs.add(msg)
+                }
+            } else {
+                val allyIndices = s.playerHand.mapIndexedNotNull { idx, hc ->
+                    if (hc.template.type == CardType.UNIT || hc.template.type == CardType.CHAMPION) idx else null
+                }
+                if (allyIndices.isNotEmpty()) {
+                    val chosenIdx = allyIndices.random(rng)
+                    val updatedHand = s.playerHand.toMutableList()
+                    val chosen = updatedHand[chosenIdx]
+                    val canDiscount = !chosen.zed1StarDiscountedThisRound && s.effectivePlayCost(chosen) > 0
+                    updatedHand[chosenIdx] = chosen.copy(
+                        bonusPower = chosen.bonusPower + 1,
+                        bonusHealth = chosen.bonusHealth + 1,
+                        effectiveCost = if (canDiscount) maxOf(0, chosen.effectiveCost - 1) else chosen.effectiveCost,
+                        zed1StarDiscountedThisRound = chosen.zed1StarDiscountedThisRound || canDiscount
+                    )
+                    s = s.copy(playerHand = updatedHand)
+                    logs.add(
+                        if (canDiscount) {
+                            "Thu Hoạch Bóng Đêm (1★): Ban +1|+1 và giảm 1 tiêu hao cho ${chosen.template.name} trên tay!"
+                        } else {
+                            "Thu Hoạch Bóng Đêm (1★): Ban +1|+1 cho ${chosen.template.name} trên tay!"
+                        }
+                    )
+                }
             }
         }
+
+        if (s.unlockedConstellationNodes.contains("zed_bonus_star_1")) {
+            s = CombatEngine.dealDamageToEnemyNexus(s, 1, logs)
+            logs.add("Dư Âm Bóng Tối (Sao Bổ Trợ): ${deadUnit.template.name} (Cảm Tử) chết, gây 1 sát thương lên Nhà Chính địch!")
+        }
+
         return s
     }
 

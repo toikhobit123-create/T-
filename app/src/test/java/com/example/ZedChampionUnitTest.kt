@@ -79,7 +79,8 @@ class ZedChampionUnitTest {
         assertEquals("Quá Khứ Đen Tối", champ.starPowers[3].title)
         assertEquals("Dòng Chảy Mana", champ.starPowers[4].title)
         assertEquals("Tuyệt Kỹ Cấm Thuật", champ.starPowers[5].title)
-        assertTrue(champ.constellationNodes.isEmpty())
+        assertEquals(1, champ.constellationNodes.size)
+        assertEquals("zed_bonus_star_1", champ.constellationNodes.single().id)
         assertEquals(
             listOf(
                 DeckCardEntry("card_zed", 2),
@@ -405,17 +406,32 @@ class ZedChampionUnitTest {
         assertEquals(6, s.enemyBoard.first { it.instanceId == "e_weak" }.health)
         assertFalse(s.enemyBoard.first { it.instanceId == "e_weak" }.hasDeathMark)
 
-        // Put ally back and trigger player-caused recall -> 2 dmg to weakest enemy + Death Mark
+        // Put ally back and trigger player-caused recall -> 2 dmg to weakest enemy (e_weak), Death Mark to highest-power enemy (e_strong)
         val ally2 = ally.copy(instanceId = "u_ally2")
         s = s.copy(playerBoard = listOf(ally2))
         s = CombatEngine.recallUnit(s, "u_ally2", isEnemy = false, isSpell = true, fromAllyEffect = true, causedByPlayer = true)
-        val markedWeak = s.enemyBoard.first { it.instanceId == "e_weak" }
-        assertEquals(4, markedWeak.health) // 6 - 2 = 4
-        assertTrue(markedWeak.hasDeathMark)
+        val damagedWeak = s.enemyBoard.first { it.instanceId == "e_weak" }
+        val markedStrong = s.enemyBoard.first { it.instanceId == "e_strong" }
+        assertEquals(4, damagedWeak.health) // 6 - 2 = 4
+        assertFalse(damagedWeak.hasDeathMark)
+        assertEquals(6, markedStrong.health)
+        assertTrue(markedStrong.hasDeathMark)
 
         // Death Marked enemy takes +1 damage from any source (e.g. 1 spell dmg -> 2)
-        s = CombatResolutionEngine.damageUnit(s, "e_weak", isEnemy = true, damage = 1, isSpell = true, logs = mutableListOf())
-        assertEquals(2, s.enemyBoard.first { it.instanceId == "e_weak" }.health)
+        s = CombatResolutionEngine.damageUnit(s, "e_strong", isEnemy = true, damage = 1, isSpell = true, logs = mutableListOf())
+        assertEquals(4, s.enemyBoard.first { it.instanceId == "e_strong" }.health)
+
+        // Fallback test: tied highest power [e_fragile(5|2), e_backup(4|6)] where weakest e_other/e_fragile dies before Death Mark
+        val fragileHigh = UnitOnBoard("e_fragile", CardCatalog.getCard("card_badgerbear"), ownerIsPlayer = false, power = 5, health = 2, maxHealth = 2, keywords = emptySet())
+        val backupEnemy = UnitOnBoard("e_backup", CardCatalog.getCard("card_badgerbear"), ownerIsPlayer = false, power = 5, health = 6, maxHealth = 6, keywords = emptySet())
+        val ally3 = ally.copy(instanceId = "u_ally3")
+        var sFallback = baseZedState(
+            playerBoard = listOf(ally3),
+            enemyBoard = listOf(fragileHigh, backupEnemy)
+        ).copy(starLevel = 2)
+        sFallback = CombatEngine.recallUnit(sFallback, "u_ally3", isEnemy = false, isSpell = true, fromAllyEffect = true, causedByPlayer = true)
+        assertTrue(sFallback.enemyBoard.none { it.instanceId == "e_fragile" })
+        assertTrue(sFallback.enemyBoard.first { it.instanceId == "e_backup" }.hasDeathMark)
     }
 
     @Test
@@ -913,5 +929,50 @@ class ZedChampionUnitTest {
         sEmpty = SpellResolver.playCardFromHand(sEmpty, stagehand2.instanceId, targetUnitId = null, rng = Random(8))
         assertEquals(1, sEmpty.playerBoard.size)
         assertTrue(sEmpty.spellStack.isEmpty())
+    }
+
+    @Test
+    fun `zed bonus star deals 1 damage to enemy nexus whenever an ephemeral ally dies`() {
+        val shadowTmpl = CardCatalog.getCard("card_living_shadow")
+        val normalTmpl = CardCatalog.getCard("card_badgerbear")
+        val shadow1 = UnitOnBoard("u_sh1", shadowTmpl, ownerIsPlayer = true, power = 3, health = 2, maxHealth = 2, keywords = setOf(Keyword.EPHEMERAL))
+        val shadow2 = UnitOnBoard("u_sh2", shadowTmpl, ownerIsPlayer = true, power = 3, health = 2, maxHealth = 2, keywords = setOf(Keyword.EPHEMERAL))
+        val normalAlly = UnitOnBoard("u_norm", normalTmpl, ownerIsPlayer = true, power = 4, health = 4, maxHealth = 4, keywords = emptySet())
+        val enemyEph = UnitOnBoard("e_eph", shadowTmpl, ownerIsPlayer = false, power = 3, health = 2, maxHealth = 2, keywords = setOf(Keyword.EPHEMERAL))
+
+        // Without Bonus Star unlocked: ephemeral ally death does NOT damage enemy Nexus
+        var withoutBonus = baseZedState(playerBoard = listOf(shadow1)).copy(
+            starLevel = 1,
+            unlockedConstellationNodes = emptySet(),
+            enemyNexusHp = 30
+        )
+        withoutBonus = CombatResolutionEngine.removeUnit(withoutBonus, "u_sh1", isEnemy = false, logs = mutableListOf(), rng = Random(1))
+        assertEquals(30, withoutBonus.enemyNexusHp)
+
+        // With Bonus Star unlocked (even at 0★ and empty hand): ephemeral ally death deals 1 damage to enemy Nexus
+        var withBonus = baseZedState(
+            playerBoard = listOf(shadow1, shadow2, normalAlly),
+            enemyBoard = listOf(enemyEph)
+        ).copy(
+            starLevel = 0,
+            playerHand = emptyList(),
+            unlockedConstellationNodes = setOf("zed_bonus_star_1"),
+            enemyNexusHp = 30
+        )
+        // Non-ephemeral ally dying does NOT deal damage
+        withBonus = CombatResolutionEngine.removeUnit(withBonus, "u_norm", isEnemy = false, logs = mutableListOf(), rng = Random(1))
+        assertEquals(30, withBonus.enemyNexusHp)
+
+        // Ephemeral enemy dying does NOT deal damage
+        withBonus = CombatResolutionEngine.removeUnit(withBonus, "e_eph", isEnemy = true, logs = mutableListOf(), rng = Random(1))
+        assertEquals(30, withBonus.enemyNexusHp)
+
+        // Ephemeral ally #1 dies -> enemy Nexus drops 30 -> 29
+        withBonus = CombatResolutionEngine.removeUnit(withBonus, "u_sh1", isEnemy = false, logs = mutableListOf(), rng = Random(1))
+        assertEquals(29, withBonus.enemyNexusHp)
+
+        // Ephemeral ally #2 expires at Round End -> enemy Nexus drops 29 -> 28
+        withBonus = RoundEngine.advanceToNextRound(withBonus, mutableListOf(), Random(1))
+        assertEquals(28, withBonus.enemyNexusHp)
     }
 }

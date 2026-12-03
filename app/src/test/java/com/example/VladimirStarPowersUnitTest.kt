@@ -5,11 +5,14 @@ import com.example.engine.CombatEngine
 import com.example.engine.CombatPhase
 import com.example.engine.CombatResolutionEngine
 import com.example.engine.CombatState
+import com.example.engine.PowerResolver
 import com.example.engine.PriorityHolder
 import com.example.engine.RoundEngine
 import com.example.model.AdventureCatalog
 import com.example.model.CardCatalog
 import com.example.model.ChampionLoadout
+import com.example.model.Keyword
+import com.example.model.PowerCatalog
 import com.example.model.Rarity
 import com.example.model.Region
 import com.example.model.RunState
@@ -369,5 +372,136 @@ class VladimirStarPowersUnitTest {
         attackState = CombatResolutionEngine.commitPlayerAttack(attackState)
         assertEquals(22, attackState.enemyNexusHp)
         assertEquals(21, attackState.playerNexusHp)
+    }
+
+    @Test
+    fun `vladimir 4 star and 6 star grant +2 +0 to 1 hp allies across all non enemy damage sources`() {
+        val logs = mutableListOf<String>()
+
+        // 1. Playing a 1-HP ally (Nhện Cưng 2|1) at 6★:
+        // 3★ drain hits it at 1 HP -> 4★ keeps it at 1 HP (Nexus heals 0) AND 1★/3★ STILL grants +2|+0 (2|1 -> 4|1)!
+        val nhenHand = RoundEngine.createHandInstance(CardCatalog.getCard("card_nhen_cung"))
+        var s = vladimirState(
+            starLevel = 6,
+            playerMana = 10,
+            playerNexusHp = 20,
+            playerMaxHp = 30,
+            enemyNexusHp = 30,
+            enemyMaxHp = 30
+        ).copy(playerHand = listOf(nhenHand))
+        s = CombatEngine.playCardFromHand(s, nhenHand.instanceId)
+        val nhenOnBoard = s.playerBoard.single()
+        assertEquals(1, nhenOnBoard.health)
+        assertEquals(4, nhenOnBoard.power) // 2 + 2
+        assertEquals(2, s.roundTempPowerBuffs[nhenOnBoard.instanceId])
+        assertEquals(1, s.playerAlliesSurvivedDamageCount)
+        assertEquals(20, s.playerNexusHp)
+
+        // 2. Playing Huyết Minh when board has 1-HP Huyết Đồ, 1-HP Huyết Giám, and 1-HP Tiên Tri Chết Chóc:
+        // All 3 stay at 1 HP, ALL 3 get +2|+0, AND trigger their survive effects!
+        val huyetDo1Hp = UnitOnBoard("do1", CardCatalog.getCard("card_huyet_do"), false, 2, 1, 3, emptySet())
+        val huyetGiam1Hp = UnitOnBoard("giam1", CardCatalog.getCard("card_huyet_giam"), false, 2, 1, 4, emptySet())
+        val prophet1Hp = UnitOnBoard("pro1", CardCatalog.getCard("card_mortal_prophet"), false, 1, 1, 2, emptySet())
+        val minhHand = RoundEngine.createHandInstance(CardCatalog.getCard("card_huyet_minh"))
+        var boardState = vladimirState(
+            starLevel = 6,
+            playerMana = 10,
+            playerNexusHp = 20,
+            enemyNexusHp = 30,
+            playerBoard = listOf(huyetDo1Hp, huyetGiam1Hp, prophet1Hp)
+        ).copy(playerHand = listOf(minhHand))
+        boardState = CombatEngine.playCardFromHand(boardState, minhHand.instanceId)
+
+        val doAfter = boardState.playerBoard.first { it.instanceId == "do1" }
+        val giamAfter = boardState.playerBoard.first { it.instanceId == "giam1" }
+        val proAfter = boardState.playerBoard.first { it.instanceId == "pro1" }
+        assertEquals(1, doAfter.health)
+        assertEquals(4, doAfter.power) // 2 + 2
+        assertEquals(1, giamAfter.health)
+        assertEquals(4, giamAfter.power) // 2 + 2
+        assertEquals(1, proAfter.health)
+        assertEquals(3, proAfter.power) // 1 + 2
+        // Huyết Đồ + Tiên Tri Chết Chóc each dealt 1 to Enemy Nexus (30 -> 28)
+        assertEquals(28, boardState.enemyNexusHp)
+        // Huyết Giám created 1 Crimson card in hand
+        assertEquals(1, boardState.playerHand.size)
+        // 3 board allies + Huyết Minh itself (drained by 3★ from 4 -> 3 HP) = 4 survive counts
+        assertEquals(4, boardState.playerAlliesSurvivedDamageCount)
+
+        // 3. Player spells (Nợ Máu Trả Máu, Kẻ Dự Cuộc Vui, Mảnh Băng) on 1-HP ally still grant +2|+0 each time
+        val noMau = RoundEngine.createHandInstance(CardCatalog.getCard("card_no_mau_tra_mau"))
+        val keDu = RoundEngine.createHandInstance(CardCatalog.getCard("card_ke_du_cuoc_vui"))
+        val manhBang = RoundEngine.createHandInstance(CardCatalog.getCard("card_manh_bang"))
+        boardState = boardState.copy(
+            playerMana = 10,
+            priorityHolder = PriorityHolder.PLAYER,
+            playerHand = listOf(noMau, keDu, manhBang)
+        )
+        boardState = CombatEngine.playCardFromHand(boardState, noMau.instanceId, targetUnitId = "pro1")
+        assertEquals(5, boardState.playerBoard.first { it.instanceId == "pro1" }.power) // 3 -> 5
+
+        boardState = CombatEngine.playCardFromHand(
+            boardState.copy(priorityHolder = PriorityHolder.PLAYER),
+            keDu.instanceId,
+            targetUnitId = "pro1"
+        )
+        assertEquals(7, boardState.playerBoard.first { it.instanceId == "pro1" }.power) // 5 -> 7
+
+        boardState = CombatEngine.resolveSpellStack(
+            CombatEngine.playCardFromHand(
+                boardState.copy(priorityHolder = PriorityHolder.PLAYER),
+                manhBang.instanceId
+            )
+        )
+        assertEquals(9, boardState.playerBoard.first { it.instanceId == "pro1" }.power) // 7 -> 9
+        assertEquals(1, boardState.playerBoard.first { it.instanceId == "pro1" }.health)
+
+        // 4. P0035 (Round End player power: 2 dmg to all allies) still buffs 1-HP allies before round cleanup resets temp buffs
+        val p0035State = vladimirState(
+            starLevel = 6,
+            playerBoard = listOf(
+                UnitOnBoard("u1", CardCatalog.getCard("card_badgerbear"), false, 4, 1, 4, emptySet())
+            )
+        ).copy(activePowers = listOf(PowerCatalog.epicPowers.first { it.id == "P0035" }))
+        val afterP0035 = PowerResolver.onRoundEndDamageAndKills(p0035State, logs)
+        val u1AfterP0035 = afterP0035.playerBoard.single()
+        assertEquals(1, u1AfterP0035.health)
+        assertEquals(6, u1AfterP0035.power)
+        assertEquals(2, afterP0035.roundTempPowerBuffs["u1"])
+
+        // Advancing to next round cleans up the temporary +2|+0
+        val nextRoundState = RoundEngine.advanceToNextRound(boardState, logs)
+        assertEquals(1, nextRoundState.playerBoard.first { it.instanceId == "pro1" }.power)
+
+        // 5. Enemy-caused damage (fromAllyEffect = false) must NOT trigger +2|+0 and CAN kill 1-HP allies
+        val enemyHitTest = vladimirState(
+            starLevel = 6,
+            playerBoard = listOf(
+                UnitOnBoard("bear2hp", CardCatalog.getCard("card_badgerbear"), false, 4, 2, 4, emptySet()),
+                UnitOnBoard("poro1hp", CardCatalog.getCard("card_lonely_poro"), false, 1, 1, 1, emptySet())
+            )
+        )
+        val afterEnemy1Dmg = CombatResolutionEngine.damageUnit(
+            state = enemyHitTest,
+            unitId = "bear2hp",
+            isEnemy = false,
+            damage = 1,
+            isSpell = false,
+            fromAllyEffect = false,
+            logs = logs
+        )
+        assertEquals(4, afterEnemy1Dmg.playerBoard.first { it.instanceId == "bear2hp" }.power)
+        assertEquals(1, afterEnemy1Dmg.playerBoard.first { it.instanceId == "bear2hp" }.health)
+
+        val afterEnemyKills1Hp = CombatResolutionEngine.damageUnit(
+            state = afterEnemy1Dmg,
+            unitId = "poro1hp",
+            isEnemy = false,
+            damage = 1,
+            isSpell = true,
+            fromAllyEffect = false,
+            logs = logs
+        )
+        assertTrue(afterEnemyKills1Hp.playerBoard.none { it.instanceId == "poro1hp" })
     }
 }

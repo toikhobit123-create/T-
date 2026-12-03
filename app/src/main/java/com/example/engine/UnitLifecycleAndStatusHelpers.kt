@@ -436,7 +436,8 @@ internal fun recallUnit(
     s = RoundEngine.syncChampionSpellsInHand(s)
     s = cleanCombatUnitReferences(s, unitId)
 
-    // Zed 2★ – Ám Khí Hắc Ám: Khi bạn Thu Về đồng minh, gây 2 sát thương lên kẻ địch yếu nhất và gắn Tử Ấn lên nó
+    // Zed 2★ – Ám Khí Hắc Ám: Khi bạn Thu Về đồng minh, gây 2 sát thương lên kẻ địch yếu nhất
+    // và gắn Tử Ấn lên kẻ địch có Sức Mạnh cao nhất (nếu mục tiêu chết trước khi gắn thì chuyển sang mục tiêu khác)
     if (!isEnemy && causedByPlayer && s.championId == "champ_zed" && s.starLevel >= 2) {
         val weakestEnemy = s.enemyBoard
             .filter { it.template.type != CardType.LANDMARK }
@@ -451,14 +452,27 @@ internal fun recallUnit(
                 fromAllyEffect = false,
                 logs = logs
             )
-            val survived = s.enemyBoard.any { it.instanceId == weakestEnemy.instanceId }
-            if (survived) {
+            val weakestSurvived = s.enemyBoard.any { it.instanceId == weakestEnemy.instanceId }
+            val deathMarkTarget = s.enemyBoard
+                .filter { it.template.type != CardType.LANDMARK }
+                .maxWithOrNull(
+                    compareBy<UnitOnBoard> { it.effectivePower }
+                        .thenBy { !it.hasDeathMark }
+                        .thenBy { it.health }
+                )
+            if (deathMarkTarget != null) {
                 s = s.copy(
                     enemyBoard = s.enemyBoard.map { u ->
-                        if (u.instanceId == weakestEnemy.instanceId) u.copy(hasDeathMark = true) else u
+                        if (u.instanceId == deathMarkTarget.instanceId) u.copy(hasDeathMark = true) else u
                     }
                 )
-                logs.add("Ám Khí Hắc Ám (2★): Gây 2 sát thương lên ${weakestEnemy.template.name} và gắn Tử Ấn!")
+                if (deathMarkTarget.instanceId == weakestEnemy.instanceId) {
+                    logs.add("Ám Khí Hắc Ám (2★): Gây 2 sát thương lên ${weakestEnemy.template.name} và gắn Tử Ấn lên nó!")
+                } else if (weakestSurvived) {
+                    logs.add("Ám Khí Hắc Ám (2★): Gây 2 sát thương lên ${weakestEnemy.template.name} và gắn Tử Ấn lên ${deathMarkTarget.template.name}!")
+                } else {
+                    logs.add("Ám Khí Hắc Ám (2★): Gây 2 sát thương hạ gục ${weakestEnemy.template.name} và gắn Tử Ấn lên ${deathMarkTarget.template.name}!")
+                }
             } else {
                 logs.add("Ám Khí Hắc Ám (2★): Gây 2 sát thương hạ gục ${weakestEnemy.template.name}!")
             }
